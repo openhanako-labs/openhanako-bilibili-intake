@@ -273,9 +273,10 @@ async function runKnowledgeMap(input = {}, ctx) {
     if (input.searchQuery) {
       args.push("--search-query", input.searchQuery);
     }
-    if (input.output) {
-      args.push("--output", input.output);
-    }
+    // 2026-12-01 修复：始终传 --output，指向 data 目录内（可写）的合法路径。
+    //   以前不传时 Python 侧默认 "<输出目录>/知识地图/" 含 Windows 非法字符，
+    //   os.makedirs 抛 ENOENT，知识地图在后台静默失败。
+    args.push("--output", input.output || path.join(runtime.capturesRoot, "_knowledge_map_output"));
 
     // challenge 模式：写入 concept JSON
     if (mode === "challenge" && input.concept) {

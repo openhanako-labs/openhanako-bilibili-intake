@@ -24,7 +24,11 @@ from .prompts import (
 from .validator import collect_bvids, sanitize_graph
 
 # 默认输出目录
-OUTPUT_DIR = os.environ.get("KNOWLEDGE_MAP_OUTPUT", "<输出目录>/知识地图/")
+# 2026-12-01 修复：旧占位符 "<输出目录>/知识地图/" 含 Windows 非法字符 < >，
+#   未显式传 output 时 os.makedirs 会抛 ENOENT（知识地图后台静默失败）。
+#   正常路径由 JS 侧始终传 --output（capturesRoot 下、data 目录内可写）；
+#   这里仅作脚本被直接命令行调用时的兜底，故用合法的当前目录相对路径。
+OUTPUT_DIR = os.environ.get("KNOWLEDGE_MAP_OUTPUT", "knowledge-map-output")
 
 
 # =============================================================================

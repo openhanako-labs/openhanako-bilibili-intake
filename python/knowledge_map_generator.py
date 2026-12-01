@@ -63,9 +63,11 @@ async def main():
         )
 
         # 保存 Markdown
+        # 2026-12-01 修复：兜底默认值去掉 Windows 非法字符 < >（旧值 "<输出目录>/知识地图/"
+        #   会让 os.makedirs 抛 ENOENT）。正常路径由 JS 侧始终传 --output。
         output_dir = args.output or os.environ.get(
             "KNOWLEDGE_MAP_OUTPUT",
-            "<输出目录>/知识地图/"
+            "knowledge-map-output"
         )
         filepath = save_markdown(map_data, output_dir)
 
