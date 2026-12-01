@@ -578,6 +578,21 @@ def normalize_source(source: str, page: int = 0) -> str:
     s = (source or "").strip()
     if not s:
         return ""
+    # b23.tv 短链：必须先展开成标准 URL，再交给 Scrapling / yt-dlp / adapter。
+    # 放这里是唯一正确的位置 —— single / batch / download 三条路都过 normalize_source；
+    # 放在 adapter 里太晚，元数据层拿短链直接 403，压根到不了 adapter。
+    if re.search(r"(?:^|https?://)b23\.tv/", s, re.IGNORECASE):
+        try:
+            import requests
+            url = s if s.lower().startswith("http") else "https://" + s
+            final = requests.get(
+                url, timeout=10, allow_redirects=True,
+                headers={"User-Agent": "Mozilla/5.0"},
+            ).url
+            if final and final.startswith("http"):
+                s = final
+        except Exception:
+            pass  # 展开失败：退回原串，下游按原样处理，不误报
     if s.startswith("http"):
         base = s.split("?")[0]
         if page and page > 1:

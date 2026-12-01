@@ -19,6 +19,9 @@ const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z
 const { formatAgentPayload } = await import(
   pathToFileURL(path.join(here, "..", "lib", "service.js")).href
 );
+const { toToolResult } = await import(
+  pathToFileURL(path.join(here, "..", "lib", "tool-output.js")).href
+);
 
 let pass = 0, fail = 0;
 function check(name, condition, detail = "") {
@@ -92,6 +95,26 @@ const base = {
   });
   check("失败态报原因", has(text, "自动总结未完成: 模型 180s 内没有响应"));
   check("失败态给重试入口", has(text, "补写总结"));
+}
+
+// ⑨ 2026-12-01 借鉴 bili-tools：成功信封统一 + 评论 compact 回传
+{
+  const r = toToolResult({ platform: "bilibili" });
+  check("s1 成功回执补 ok:true", r.details.data.ok === true);
+  const r2 = toToolResult({ ok: false, reason: "business" });
+  check("s1 显式 ok:false 不被改写", r2.details.data.ok === false && r2.details.data.reason === "business");
+
+  const text = formatAgentPayload({
+    ...base,
+    comments: [
+      { rpid: 1, username: "高热", like_count: 99, content: "第一条\n带换行", replies: [] },
+      { rpid: 2, username: "低热", like_count: 1, content: "第二条", replies: [] },
+    ],
+  });
+  check("s2 compact 按点赞排序", text.indexOf("高热") < text.indexOf("低热"));
+  check("s2 compact 换行折成空格", has(text, "第一条 带换行") && !has(text, "第一条\n带换行"));
+  check("s2 compact 带点赞数", has(text, "99赞"));
+  check("s2 不再说「不随回执回传」", !has(text, "不随回执回传"));
 }
 
 console.log(`\n${pass}/${pass + fail} passed`);
