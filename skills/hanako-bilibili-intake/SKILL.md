@@ -74,7 +74,9 @@ description: 多平台内容摄取引擎（当前 v0.6.68）—— 从 B站/小�
 
 ```
 <outputDir>/result.json → comments[]
-  每条形如 { user, content, like }
+  每条形如 { rpid, username, content, like_count, ctime, level, is_pinned, replies }
+  is_pinned=true 的是置顶 / UP 主置顶评论 —— 参数、说明、链接常放在置顶里，优先看。
+  （v0.7.2 起置顶评论会一并采集，不再只拿热评。）
 ```
 
 所以采完**务必读这个文件**。评论区常有 UP 主没讲、观众实测补上的关键信息——

@@ -207,6 +207,33 @@ MODE_NEW = 2
 PAGE_SIZE = 20
 
 
+def _extract_top_replies(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """从 wbi/main 的返回体里捞出**置顶评论**节点。
+
+    ⚠️ 这是一条独立的取数路径，漏了就永远拿不到置顶那条（2026-12-04 实测）：
+    B 站把置顶评论单独放在两个地方，**都不会混进 `replies`**：
+
+        data.top_replies        —— 列表（新接口，0~N 条，reply_control.is_up_top=true）
+        data.top.upper/admin    —— 单条（旧版结构，常与 top_replies 重复）
+
+    同一个 rpid 在两边都出现是常态，调用方用 seen 集合去重即可。
+    视频很小、热评只回几条时，置顶这条往往就是 UP 主放的参数/说明/链接——
+    这正是过去「参数评论抓不到」的根因。
+    """
+    found: list[dict[str, Any]] = []
+    candidates: list[Any] = list(body.get("top_replies") or [])
+    top = body.get("top")
+    if isinstance(top, dict):
+        for key in ("upper", "admin"):
+            node = top.get(key)
+            if isinstance(node, dict):
+                candidates.append(node)
+    for node in candidates:
+        if isinstance(node, dict) and node.get("rpid") is not None:
+            found.append(node)
+    return found
+
+
 def fetch_root_comments(aid: int, *, limit: int = 50, cookies: str = "", mode: int = MODE_HOT,
                         page_size: int = PAGE_SIZE, timeout: float = 15.0,
                         max_pages: int = 50) -> list[dict[str, Any]]:
@@ -217,6 +244,10 @@ def fetch_root_comments(aid: int, *, limit: int = 50, cookies: str = "", mode: i
     next=0/1 给的是同一页，所以这里以 offset 游标为准、next 只当辅助。
 
     空页时 `replies` 是 null 不是 []，一律 `or []`。
+
+    ⭐ 置顶评论（top_replies / top.upper）单独捞、置顶在最前，并给节点打
+    `_pinned=True` 标记，供上层识别。这条以前整段漏掉，导致 UP 主置顶的
+    参数/说明永远采不到。
     """
     if not aid:
         return []
@@ -245,6 +276,15 @@ def fetch_root_comments(aid: int, *, limit: int = 50, cookies: str = "", mode: i
                 invalidate_wbi_keys()
             break
         body = data.get("data") or {}
+        # 置顶评论只在第一页的 top_replies / top.upper 里，先捞进来（去重后置顶在最前）
+        if page_no == 1:
+            for pin in _extract_top_replies(body):
+                rpid = pin.get("rpid")
+                if rpid in seen:
+                    continue
+                seen.add(rpid)
+                pin["_pinned"] = True
+                out.append(pin)
         replies = body.get("replies") or []
         if not replies:
             break

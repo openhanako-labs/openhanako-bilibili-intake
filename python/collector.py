@@ -416,6 +416,10 @@ def _parse_api_comment(node: dict, level: int = 0, max_depth: int = 3,
         "like_count": node.get("like", 0),
         "ctime": node.get("ctime", 0),
         "level": level,
+        # ⭐ 置顶评论标记：fetch_root_comments 给置顶节点打了 `_pinned`，
+        #   B 站原生节点则自带 reply_control.is_up_top。两者任一即算置顶。
+        "is_pinned": bool(node.get("_pinned"))
+                     or bool((node.get("reply_control") or {}).get("is_up_top")),
         "replies": [],
     }
     # ⭐ 内联 replies 受 with_sub_comments 控制。

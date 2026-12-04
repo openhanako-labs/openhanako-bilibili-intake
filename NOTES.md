@@ -5,6 +5,25 @@
 - 产物：`projects/bilibili-intake-v2/` → `每日待分类/app-bilibili-intake-v2-0.6.0.zip`
 - 前置：可行性切片 `projects/bilibili-intake-v2-sandbox`（三未知已全通，见其 NOTES.md）
 
+## 2026-12-04 · 置顶评论（top_replies）采集修复
+
+**问题**：`fetch_root_comments` 只读 `/x/v2/reply/wbi/main` 返回体的 `data.replies`，
+漏掉 `data.top_replies`（列表）和 `data.top.upper`（旧版单条）—— UP 主置顶的那条
+（参数/说明/链接常放这）永远采不到。视频小、热评只回几条时尤其致命。
+
+**修法**：
+- `python/bilibili_comments.py`：新增 `_extract_top_replies()`，第一页把置顶节点
+  去重后置顶在最前，打 `_pinned=True` 标记。
+- `python/collector.py::_parse_api_comment`：输出新增 `is_pinned`（`_pinned` 或
+  `reply_control.is_up_top` 任一为真）。
+- `python/adapters/__init__.py`：`CommentNode` 加 `is_pinned` 字段并进 `to_dict()`。
+- `python/adapters/bilibili.py::_parse_comment`：同上填充 `is_pinned`。
+- `tests/test_bilibili_comments.py`：新增 2 条回归（置顶被采到/置顶在前/top.upper
+  与 top_replies 去重；collector 输出带 is_pinned）。
+
+**验证**：离线 12/12 通过；实网 aid 117709484335040 实测置顶 rpid 322031633857
+现在排第一、is_pinned=True（修复前完全不在列表里）。
+
 ## 这一阶段做了什么
 
 把 JS 外壳原样搬过来、接上 v2 的注册面。Python 侧一行未改。

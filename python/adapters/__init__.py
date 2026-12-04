@@ -64,6 +64,7 @@ class CommentNode:
     like_count: int = 0
     ctime: int = 0  # unix timestamp
     level: int = 0
+    is_pinned: bool = False  # 置顶评论（UP 主置顶 / 管理置顶）
     replies: list["CommentNode"] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -74,6 +75,7 @@ class CommentNode:
             "like_count": self.like_count,
             "ctime": self.ctime,
             "level": self.level,
+            "is_pinned": self.is_pinned,
             "replies": [r.to_dict() for r in self.replies],
         }
 

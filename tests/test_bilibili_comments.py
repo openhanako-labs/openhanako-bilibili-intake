@@ -68,12 +68,13 @@ class FakeBili:
     NEW_ENDPOINT = "api.bilibili.com/x/v2/reply/wbi/main"
     SUB_ENDPOINT = "api.bilibili.com/x/v2/reply/reply"
 
-    def __init__(self, *, total_pages=3, ps=20, base=1000, deny_probe=False):
+    def __init__(self, *, total_pages=3, ps=20, base=1000, deny_probe=False, with_top_ids=None):
         self.requests: list[tuple[str, str]] = []   # (url, cookie)
         self.total_pages = total_pages
         self.ps = ps
         self.base = base
         self.deny_probe = deny_probe
+        self.with_top_ids = list(with_top_ids or [])   # 要在第一页塞的置顶评论 rpid
         bc.invalidate_wbi_keys()
     # 让测试能断言"cookie 到底带没带 buvid3"
     def __call__(self, url, *, cookies="", **kw):
@@ -112,14 +113,23 @@ class FakeBili:
                 "all_count": self.ps * self.total_pages,
                 "pagination_reply": {"next_offset": f"CAEiAgg{idx + 1}"},
             }
-            return {
-                "code": 0,
-                # 末页故意给 null，钉住"or [] 而不是 .get 默认值"这个坑
-                "data": {"replies": None if idx >= self.total_pages + 5 else
-                                    [make_reply(self.base + idx * n + i) for i in range(n)],
-                         "cursor": cursor,
-                         "page": None},
+            body = {
+                "replies": None if idx >= self.total_pages + 5 else
+                           [make_reply(self.base + idx * n + i) for i in range(n)],
+                "cursor": cursor,
+                "page": None,
             }
+            # 第一页塞置顶评论：模拟 B 站真实形状（top_replies 列表 + top.upper 单条，同一 rpid 重复）
+            if idx == 0 and self.with_top_ids:
+                tops = []
+                for tid in self.with_top_ids:
+                    node = make_reply(tid)
+                    node["reply_control"] = {"is_up_top": True}
+                    tops.append(node)
+                body["top_replies"] = tops
+                # 旧版结构：top.upper 与 top_replies[0] 是同一 rpid，验去重
+                body["top"] = {"upper": tops[0] if tops else None, "admin": None}
+            return {"code": 0, "data": body}
         return None
 
     def urls(self):
@@ -231,6 +241,50 @@ def test_root_comments_dedupes_repeated_page():
     rpids = [n["rpid"] for n in nodes]
     assert len(rpids) == len(set(rpids)), f"翻页出现重复条目：{len(rpids)} vs {len(set(rpids))}"
     print(f"PASS 重复页被去重（{len(rpids)} 条唯一）")
+
+
+def test_root_comments_include_pinned_top_replies():
+    """⭐ 2026-12-04：置顶评论（top_replies / top.upper）以前整段漏采。
+
+    这条钉住三件事：
+      1. fetch_root_comments 要把 top_replies 里的置顶捞出来；
+      2. 置顶在最前，并打上 _pinned 标记；
+      3. top.upper 与 top_replies 同一 rpid 时去重，不重复。
+    """
+    fake = FakeBili(total_pages=2, with_top_ids=[555001])
+    restore = patch("get_json", fake)
+    try:
+        nodes = bc.fetch_root_comments(170001, limit=10, cookies="SESSDATA=ok")
+    finally:
+        restore()
+    rpids = [n["rpid"] for n in nodes]
+    assert 555001 in rpids, f"置顶评论没被采到：{rpids}"
+    assert rpids[0] == 555001, f"置顶应排在最前：{rpids}"
+    assert rpids.count(555001) == 1, f"top.upper 与 top_replies 未去重：{rpids}"
+    top_node = nodes[0]
+    assert top_node.get("_pinned") is True, "置顶节点没打 _pinned 标记"
+    print(f"PASS 置顶评论被采到且置顶在最前（{len(nodes)} 条，含 1 条置顶）")
+
+
+def test_collector_marks_pinned_in_shape():
+    """collector 侧要能把置顶标记带到 comments[].is_pinned。"""
+    import collector
+    fake = FakeBili(total_pages=1, with_top_ids=[555002])
+    restore = patch("get_json", fake)
+    orig_read = collector._read_cookies_for_request
+    collector._read_cookies_for_request = lambda p: "SESSDATA=ok"
+    try:
+        comments = collector.fetch_comments_via_api(
+            "av170001", cookies_file="dummy", limit=25)
+    finally:
+        restore()
+        collector._read_cookies_for_request = orig_read
+    assert comments, "一条都没拿到"
+    pinned = [c for c in comments if c.get("is_pinned")]
+    assert len(pinned) == 1, f"置顶标记数量不对：{[(c['rpid'], c.get('is_pinned')) for c in comments[:3]]}"
+    assert pinned[0]["rpid"] == "555002", pinned[0]
+    assert comments[0]["rpid"] == "555002", "置顶评论没排在最前"
+    print("PASS collector 输出带 comments[].is_pinned 且置顶在前")
 
 
 def test_sub_comments_stay_on_reply_endpoint():

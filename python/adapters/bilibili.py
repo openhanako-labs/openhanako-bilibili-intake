@@ -528,6 +528,8 @@ class BilibiliAdapter(PlatformAdapter):
             like_count=node.get("like", 0) or 0,
             ctime=node.get("ctime", 0) or 0,
             level=level,
+            is_pinned=bool(node.get("_pinned"))
+                      or bool((node.get("reply_control") or {}).get("is_up_top")),
             replies=replies,
         )
 
