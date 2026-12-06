@@ -5,6 +5,51 @@
 - 产物：`projects/bilibili-intake-v2/` → `每日待分类/app-bilibili-intake-v2-0.6.0.zip`
 - 前置：可行性切片 `projects/bilibili-intake-v2-sandbox`（三未知已全通，见其 NOTES.md）
 
+## 2026-12-06 · cookies 路径三连坑（悬空绝对路径 / cwd 落空 / 错误误分类）
+
+**症状**：单条采集直接失败：`执行 collector 退出码 3。（疑似宿主权限模型拒绝：
+--allow-child-process / --allow-fs-*）`。去的方向全错——跟权限毫无关系。
+
+**根因三条，叠在同一条链上**：
+
+1. `settings.json` 里存着一条**历史绝对路径**（宿主改过家目录布局后悬空）。
+   而 `runCollector` 的判据是「配置非空就原样传 `--cookies-file`」→
+   yt-dlp 一读 `[Errno 2]`，未捕获，整条链退出码 3。
+2. `cli.py` 的 `--cookies-dir` help 写着「默认 `<dataDir>/cookies`」，但 `default=""`，
+   而 `CookieStore` 里 `Path("")` 会 resolve 成**进程 cwd**。
+   实测不传时 `--list-logins` 回的是 `cookies dir: …\Work`——「不传」=「拿工作目录当 cookie 库」。
+3. `spawnAndCollect` 只按退出码猜，只要 stderr 里出现 `Access to this API has been restricted`
+   就报「权限模型拒绝」。可 Scrapling 的浏览器启动被拦只是一条**降级日志**，
+   真正致命的是后面那行 `Errno 2`。误分类把排查方向整个带偏。
+
+**修法**（均不写死任何绝对路径/盘符/用户名）：
+
+- `lib/paths.js`（新增）：`resolveDataFile()` 三级回退——原值 → 结构尾巴
+  `app-data/<appId>/…` 拼到**当前** dataDir → `dataDir/<subdir>/<basename>` →
+  否则返回空串（调用方必须当「没配置」）。跨机器、换安装位置都能用。
+- `lib/settings.js`：`cookiesFile` 过 `resolveDataFile`；remapped/relocated 时
+  best-effort 写回 settings.json（只改这一个键，其余字段原样保留）。
+- `lib/runtime.js`：`--cookies-dir` 一律显式给 `payload.cookiesDir || <dataDir>/cookies`；
+  `--cookies-file` 只在文件**真的存在**时才传（第二道闸）；
+  `classifyFailure()` 按 `FILE_NOT_FOUND → MISSING_DEPENDENCY → SPAWN_PERMISSION_DENIED
+  → NETWORK_ERROR → COMMAND_FAILED` 的顺序认，错误信息附 stderr 末行。
+- `python/collector.py`：`_resolve_cookies_dir()` 统一归一化（显式值 →
+  `HANAKO_PLUGIN_DATA/cookies` → 明确报错退出 2，绝不落 cwd）；放在 health /
+  routing-status 之后，诊断不被登录态卡住。
+- `python/cookies_store.py`：`CookieStore("")` 直接 `ValueError`，防静默落 cwd。
+- `python/cli.py`：`--cookies-dir` help 改成实话。
+
+**验证**：
+
+- `tests/_paths-check.mjs`：结构尾巴/三级回退/空值 10 条断言通过。
+- `tests/test-failure-classify.mjs`：用 12-06 那次失败的**原样 stderr** 断言判成
+  `FILE_NOT_FOUND` 而不是权限；另覆盖真·权限、依赖缺失、网络、认不出五种情形。
+- 实网端到端 3 次：① settings 已修 → 采通；② 故意写回**旧的悬空路径** → 自动
+  remap + 写回 settings.json，采通；③ 故意写一条结构都认不出的悬空路径 → 收敛成空、
+  不传 `--cookies-file`，采通。
+- Python 两侧：无 env 无参数 → 明确报错 `exit 2`；带 `HANAKO_PLUGIN_DATA` →
+  `cookies dir: <dataDir>/cookies`。
+
 ## 2026-12-04 · 置顶评论（top_replies）采集修复
 
 **问题**：`fetch_root_comments` 只读 `/x/v2/reply/wbi/main` 返回体的 `data.replies`，

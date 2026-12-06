@@ -82,7 +82,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--cookies-dir",
         default="",
-        help="统一 cookies 存储目录（默认 <dataDir>/cookies）；可与 --cookies-file 并用但 --cookies-dir 优先",
+        help="统一 cookies 存储目录。留空时按 $HANAKO_PLUGIN_DATA/cookies 解析；"
+             "两者都为空会直接报错（以前留空会静默落到进程 cwd，登录态谁都找不到）",
     )
     parser.add_argument(
         "--import-cookies",

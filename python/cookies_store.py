@@ -94,6 +94,14 @@ class CookieStore:
     """File-system backed cookie storage."""
 
     def __init__(self, cookies_dir: str | Path):
+        # ⚠️ 空值必须报错，不能张冠李戴：`Path("")` 会被 resolve 成进程 **cwd**，
+        #   于是「没传目录」= 「拿当前工作目录当 cookie 库」，登录态落在一个谁也找不到的地方。
+        #   调用方应在传进来之前定好值（见 collector._resolve_cookies_dir）。
+        if cookies_dir is None or not str(cookies_dir).strip():
+            raise ValueError(
+                "cookies_dir 不能为空：Path('') 会 resolve 成进程当前目录"
+                "（历史 bug：登录态落到 cwd，列表里永远看不到）"
+            )
         self.cookies_dir = Path(cookies_dir).expanduser().resolve()
         self.cookies_dir.mkdir(parents=True, exist_ok=True)
 

@@ -52,6 +52,7 @@ except Exception:
     pass
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -176,6 +177,26 @@ def search_videos(keyword: str, sort: int = 0, limit: int = 10, cookies_file: st
 
     log(f"search '{keyword}' returned {len(result_list)} results")
     return result_list
+
+
+def _resolve_cookies_dir(raw: str) -> str:
+    """统一 cookies 目录：显式值优先，其次环境里的 dataDir，最后**明确报空**。
+
+    ⚠️ 这里以前是空串直传 CookieStore，而 CookieStore 里 `Path("")` 会 resolve 成
+    进程 **cwd** —— 于是「没传」等于「拿当前工作目录当 cookie 库」，永远找不到登录态
+    （实测 `--list-logins` 回 cookies dir: …\\Work）。空值必须变成一个能说清楚的失败，
+    而不是悄悄落到某个谁也不知道的地方。
+
+    注意路径推导不写死任何前缀：家目录从调用方（JS 侧）给的 HANAKO_PLUGIN_DATA 来，
+    换机器、换安装位置都一样。
+    """
+    value = str(raw or "").strip()
+    if value:
+        return str(Path(value).expanduser())
+    data_dir = os.environ.get("HANAKO_PLUGIN_DATA", "").strip()
+    if data_dir:
+        return str(Path(data_dir).expanduser() / "cookies")
+    return ""
 
 
 def _read_cookies_for_request(cookies_file: str) -> str:
@@ -1216,6 +1237,21 @@ def main() -> int:
         status = get_routing_status()
         sys.stdout.write(json.dumps(status, ensure_ascii=False, indent=2))
         return 0
+
+    # ⭐ 2026-12-06：cookies 目录先归一化。后续所有分支（评论链 / 适配器 /
+    #   cookies CLI）用的是同一个值；空值不往下传（理由见 _resolve_cookies_dir）。
+    #   放在 health / routing-status 之后：那两个诊断不需要登录态，不该被它卡住。
+    args.cookies_dir = _resolve_cookies_dir(getattr(args, "cookies_dir", ""))
+    if not args.cookies_dir:
+        sys.stderr.write(
+            "cookies 目录无法确定：请显式传 --cookies-dir，"
+            "或让调用方在环境里设置 HANAKO_PLUGIN_DATA。\n"
+        )
+        sys.stdout.write(json.dumps(
+            {"ok": False, "error": "cookies dir unresolved (--cookies-dir / HANAKO_PLUGIN_DATA 都为空)"},
+            ensure_ascii=False,
+        ))
+        return 2
     if args.action == "download-video":
         # ⭐ 2026-11-21：非 B 站平台的原片下载要走 adapter —— yt-dlp 没有快手/Pixiv/
         #   小黑盒的 extractor，把链接丢给它是必输（实测：ERROR: Unsupported URL，
